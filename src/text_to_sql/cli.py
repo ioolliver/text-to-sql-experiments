@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from .baseline import predict
 from .datasets import load_dataset
 from .progress import Progress, resolve_pricing
+from .schema_tool import predict_with_schema_tool
 
 
 def git_metadata() -> dict:
@@ -29,7 +30,7 @@ def git_metadata() -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate Text-to-SQL baseline predictions.")
+    parser = argparse.ArgumentParser(description="Generate Text-to-SQL predictions.")
     parser.add_argument("--config", type=Path, default=Path("configs/baseline.toml"))
     parser.add_argument("--model", help="Override the model in the configuration file")
     parser.add_argument("--limit", type=int, help="Run only the first N examples")
@@ -77,6 +78,18 @@ def main() -> int:
             raise ValueError("dataset.format must be a string")
         loaded = load_dataset(args.config.parent / dataset["path"], dataset_format)
         selected = loaded.examples[:args.limit]
+        strategy = generation.get("strategy", "baseline")
+        if strategy not in ("baseline", "schema_tool"):
+            raise ValueError("generation.strategy must be baseline or schema_tool")
+        max_tool_rounds = None
+        if strategy == "schema_tool":
+            max_tool_rounds = generation["max_tool_rounds"]
+            if type(max_tool_rounds) is not int or max_tool_rounds < 1:
+                raise ValueError("generation.max_tool_rounds must be a positive integer")
+            if loaded.table_definitions is None or any(
+                example.get("db_id") not in loaded.table_definitions for example in selected
+            ):
+                raise ValueError("schema_tool requires a dataset adapter with table definitions")
     except (OSError, TypeError, KeyError, ValueError) as exc:
         parser.error(str(exc))
 
@@ -101,6 +114,18 @@ def main() -> int:
         "limit": args.limit,
         "example_count": len(selected),
     }
+    if strategy == "schema_tool":
+        metadata["generation"].update(strategy=strategy, max_tool_rounds=max_tool_rounds)
+
+    settings = {
+        "dialect": dataset["dialect"],
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "timeout_seconds": timeout,
+    }
     try:
         output.mkdir(parents=True, exist_ok=False)
         (output / "run.json").write_text(
@@ -109,16 +134,15 @@ def main() -> int:
         with (output / "predictions.jsonl").open("x", encoding="utf-8", buffering=1) as records:
             progress = Progress(len(selected), model, pricing)
             for done, example in enumerate(selected, start=1):
-                prediction = predict(
-                    example,
-                    dialect=dataset["dialect"],
-                    base_url=base_url,
-                    api_key=api_key,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    timeout_seconds=timeout,
-                )
+                if strategy == "schema_tool":
+                    prediction = predict_with_schema_tool(
+                        example,
+                        definitions=loaded.table_definitions[example["db_id"]],
+                        max_tool_rounds=max_tool_rounds,
+                        **settings,
+                    )
+                else:
+                    prediction = predict(example, **settings)
                 if "db_id" in example:
                     prediction["db_id"] = example["db_id"]
                 records.write(json.dumps(prediction, ensure_ascii=False) + "\n")

@@ -23,16 +23,7 @@ def predict(
         f"Database schema:\n{example['schema']}\n\n"
         f"Question:\n{example['question']}"
     )
-    prediction = {
-        "id": example["id"],
-        "prompt": prompt,
-        "response": None,
-        "sql": None,
-        "response_model": None,
-        "usage": None,
-        "finish_reason": None,
-        "error": None,
-    }
+    prediction = new_prediction(example["id"], prompt)
 
     started = perf_counter()
     try:
@@ -49,10 +40,27 @@ def predict(
         prediction["error"] = str(exc)
     prediction["latency_ms"] = round((perf_counter() - started) * 1000, 3)
 
+    extract_sql(prediction)
+    return prediction
+
+
+def new_prediction(example_id: str, prompt: str) -> dict:
+    return {
+        "id": example_id,
+        "prompt": prompt,
+        "response": None,
+        "sql": None,
+        "response_model": None,
+        "usage": None,
+        "finish_reason": None,
+        "error": None,
+    }
+
+
+def extract_sql(prediction: dict) -> None:
     if prediction["response"] is not None:
         response = prediction["response"].strip()
         fenced = re.fullmatch(r"```(?:sql)?[ \t]*\r?\n(.*?)\r?\n```", response, re.IGNORECASE | re.DOTALL)
         prediction["sql"] = (fenced[1].strip() if fenced else response) or None
         if prediction["sql"] is None:
             prediction["error"] = "Empty SQL response"
-    return prediction

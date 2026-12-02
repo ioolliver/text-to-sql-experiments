@@ -11,6 +11,7 @@ class LoadedDataset:
     examples: list[dict[str, str]]
     sha256: str
     schema_sha256: dict[str, str] | None = None
+    table_definitions: dict[str, dict[str, str]] | None = None
 
 
 def load_examples(path: Path) -> tuple[list[dict[str, str]], str]:

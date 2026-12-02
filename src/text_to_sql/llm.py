@@ -15,24 +15,29 @@ class RejectRedirects(HTTPRedirectHandler):
         return None
 
 
-def complete(
+def complete_messages(
     *,
     base_url: str,
     api_key: str,
     model: str,
-    prompt: str,
+    messages: list[dict],
     temperature: float,
     max_tokens: int,
     timeout_seconds: float,
+    tools: list[dict] | None = None,
+    tool_choice: str = "auto",
 ) -> dict:
+    body = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if tools is not None:
+        body.update(tools=tools, tool_choice=tool_choice)
     request = Request(
         f"{base_url.rstrip('/')}/chat/completions",
-        data=json.dumps({
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }).encode("utf-8"),
+        data=json.dumps(body).encode("utf-8"),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         method="POST",
     )
@@ -49,14 +54,30 @@ def complete(
 
     try:
         choice = payload["choices"][0]
-        content = choice["message"]["content"]
-        if not isinstance(content, str):
-            raise TypeError("Expected text content")
-        return {
+        message = choice["message"]
+        content = message.get("content")
+        tool_calls = message.get("tool_calls") or []
+        if not isinstance(tool_calls, list) or (content is not None and not isinstance(content, str)):
+            raise TypeError("Expected text or tool calls")
+        if content is None and not tool_calls:
+            raise TypeError("Missing message content")
+        if tool_calls and tools is None:
+            raise TypeError("Unexpected tool calls")
+        usage = payload.get("usage")
+        if tools is not None and usage is not None and not isinstance(usage, dict):
+            raise TypeError("Expected a token usage object")
+        result = {
             "response": content,
             "response_model": payload.get("model"),
-            "usage": payload.get("usage"),
+            "usage": usage,
             "finish_reason": choice.get("finish_reason"),
         }
-    except (KeyError, IndexError, TypeError) as exc:
-        raise LLMError("Response did not contain a text completion") from exc
+        if tools is not None:
+            result["tool_calls"] = tool_calls
+        return result
+    except (AttributeError, KeyError, IndexError, TypeError) as exc:
+        raise LLMError("Response did not contain a valid completion") from exc
+
+
+def complete(*, prompt: str, **settings) -> dict:
+    return complete_messages(messages=[{"role": "user", "content": prompt}], **settings)

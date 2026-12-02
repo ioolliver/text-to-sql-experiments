@@ -52,6 +52,31 @@ internal objects. The prompt receives the schema as declared in SQLite and
 the question. Gold SQL and row contents are excluded. The CLI produces
 predictions for offline evaluation.
 
+## Run with on-demand schema inspection
+
+Use `configs/spider-schema-tool.toml` to compare the Spider baseline with one
+LLM that can request table definitions. Its initial prompt includes the
+question and the names of tables and views in the current database. The
+`get_table_schema` tool returns the SQLite definition for a requested name,
+including columns and declared constraints. The tool reads from the schema
+metadata already loaded by the Spider adapter, with no access to row contents
+or execution of generated queries.
+
+The model can answer directly or ask for one or more definitions in a turn.
+The default budget is four turns with tools available, followed by one
+final turn with tool calls disabled if the model still has not answered.
+Keep the model and generation settings fixed for comparison with a baseline.
+
+```sh
+uv run --locked --env-file .env text-to-sql \
+  --config configs/spider-schema-tool.toml --limit 3 --output runs/spider-schema-tool-smoke
+```
+
+Remove `--limit 3` and choose a new output directory for a full run. Use the
+same evaluation commands as for the baseline. Each prediction records the
+tool arguments and results, calls to the model and tool, elapsed time across
+turns, and reported token usage per turn and in aggregate.
+
 ## Evaluate a Spider run
 
 Install the evaluation dependencies and check out the pinned upstream scorer:
