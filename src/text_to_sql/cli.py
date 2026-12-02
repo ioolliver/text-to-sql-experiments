@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .baseline import predict
 from .datasets import load_dataset
+from .progress import Progress, resolve_pricing
 
 
 def git_metadata() -> dict:
@@ -58,6 +59,7 @@ def main() -> int:
         model = args.model or generation.get("model")
         if not isinstance(model, str) or not model.strip():
             raise ValueError("provide --model or set generation.model")
+        pricing = resolve_pricing(config.get("pricing"), endpoint.hostname, model)
         for key in ("path", "name", "revision", "split", "dialect"):
             if not isinstance(dataset[key], str) or not dataset[key].strip():
                 raise ValueError(f"dataset.{key} must be a nonempty string")
@@ -99,14 +101,14 @@ def main() -> int:
         "limit": args.limit,
         "example_count": len(selected),
     }
-    errors = 0
     try:
         output.mkdir(parents=True, exist_ok=False)
         (output / "run.json").write_text(
             json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
         with (output / "predictions.jsonl").open("x", encoding="utf-8", buffering=1) as records:
-            for example in selected:
+            progress = Progress(len(selected), model, pricing)
+            for done, example in enumerate(selected, start=1):
                 prediction = predict(
                     example,
                     dialect=dataset["dialect"],
@@ -120,12 +122,12 @@ def main() -> int:
                 if "db_id" in example:
                     prediction["db_id"] = example["db_id"]
                 records.write(json.dumps(prediction, ensure_ascii=False) + "\n")
-                errors += prediction["error"] is not None
+                progress.record(done, prediction)
     except OSError as exc:
         print(f"Could not write run artifacts: {exc}", file=sys.stderr)
         return 1
-    print(f"{len(selected)} predictions recorded in {output} ({errors} errors)")
-    return 1 if errors else 0
+    print(f"{len(selected)} predictions recorded in {output} ({progress.errors} errors)")
+    return 1 if progress.errors else 0
 
 
 if __name__ == "__main__":

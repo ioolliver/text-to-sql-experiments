@@ -126,6 +126,26 @@ to `jsonl`). The dataset path is relative to the configuration file.
 
 Any configuration can specify `generation.model` to make `--model` optional.
 
+## Monitor a generation run
+
+Generation prints progress to stderr as each example finishes, including the
+number remaining, the last example's latency, errors so far, and estimated
+API spend to date. The estimate uses the reported input and output token
+counts. If some calls omit token counts, the progress line shows how many
+could be priced.
+
+The direct Anthropic API has built-in rates for `claude-haiku-5-5`. For another
+provider or model, specify your rates in the run's TOML configuration:
+
+```toml
+[pricing]
+input_usd_per_million = 0.10
+output_usd_per_million = 0.50
+```
+
+Without known rates the CLI still reports progress and marks the cost as
+unavailable.
+
 ## Run artifacts
 
 By default, each invocation writes to a new timestamped directory under `runs/`.
